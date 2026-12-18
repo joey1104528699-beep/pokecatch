@@ -11,21 +11,20 @@
     <div class="hero-inner">
       <p class="eyebrow">pokecatch · 离线工具</p>
       <h1>属性克制助手</h1>
-      <p class="lede">选对手的属性（最多两种），立刻看到最佳进攻属性；再添加你的队伍，直接得到上场推荐。</p>
+      <p class="lede">选出对手的属性（最多两种），同时看进攻与防守两侧的倍率，得到综合最优的属性推荐。</p>
     </div>
   </header>
 
-  <main class="layout">
+  <main class="layout single">
     <section class="panel" aria-labelledby="enemy-title">
       <div class="panel-head">
-        <span class="step" aria-hidden="true">1</span>
-        <h2 id="enemy-title">对手怪物</h2>
+        <h2 id="enemy-title">选择对手属性</h2>
       </div>
 
       <div class="picker">
         <label class="field-label" for="enemy-search">搜索图鉴（中文名 / 英文名 / 编号）</label>
         <input id="enemy-search" class="search" type="text" autocomplete="off" spellcheck="false" placeholder="例如：暴鲤龙、gyarados、130">
-        <ul id="enemy-results" class="results" role="listbox" aria-label="搜索对手结果" hidden></ul>
+        <ul id="enemy-results" class="results" role="listbox" aria-label="搜索结果" hidden></ul>
       </div>
 
       <div class="divider"><span>或直接选择属性（最多 2 个）</span></div>
@@ -33,30 +32,12 @@
       <div id="enemy-selection" class="selection"></div>
       <div id="enemy-report" class="report"></div>
     </section>
-
-    <section class="panel" aria-labelledby="team-title">
-      <div class="panel-head">
-        <span class="step" aria-hidden="true">2</span>
-        <h2 id="team-title">我的队伍 <small id="team-count" class="count">0 / 6</small></h2>
-      </div>
-
-      <div class="picker">
-        <label class="field-label" for="team-search">添加宝可梦（中文名 / 英文名 / 编号）</label>
-        <input id="team-search" class="search" type="text" autocomplete="off" spellcheck="false" placeholder="例如：喷火龙、charizard、6">
-        <ul id="team-results" class="results" role="listbox" aria-label="搜索宝可梦结果" hidden></ul>
-      </div>
-
-      <ul id="team-list" class="team-list"></ul>
-      <div id="team-recommendation" class="report"></div>
-    </section>
   </main>
 
   <footer class="foot">
-    <p>数据来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code> 与 721 只宝可梦图鉴（中文名来自 zh-Hans 语言包）。攻击属性对防守方各属性连乘后限制在 0–4；本系加成 ×1.5。</p>
-    <p>评分只看属性：进攻取我方属性中倍率最高的一项；承伤取敌方本系属性打我方属性的最高倍率。防守收益 = 承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25。评分 = 进攻倍率 × 防守收益。</p>
+    <p>数据来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code> 与 721 只宝可梦图鉴（中文名来自 zh-Hans 语言包）。进攻倍率对对手各属性连乘后限制在 0–4；本系加成 ×1.5。</p>
+    <p>口径：进攻倍率 = 该属性攻击招式打对手属性组合的倍率；承伤倍率 = 对手本系属性打该属性的最高倍率。防守收益 = 承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25；评分 = 进攻倍率 × 防守收益（进攻为 0 时评分为 0）。点击表头可切换排序。</p>
   </footer>
-
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="data/type-chart.js"></script>
   <script src="data/pokemon.js"></script>

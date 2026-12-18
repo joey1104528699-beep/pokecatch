@@ -6,11 +6,9 @@
   var CHART = window.TYPE_CHART;
   var DEX = window.POKEDEX;
 
-  var MAX_TEAM = 6;
   var STAB = 1.5;
   var TYPE_EFF_MIN = 0;
   var TYPE_EFF_MAX = 4;
-  var STORAGE_KEY = "pokecatch-helper-team";
 
   var TYPE_COLORS = {
     normal: "#A8A77A",
@@ -52,40 +50,21 @@
     return Math.min(TYPE_EFF_MAX, Math.max(TYPE_EFF_MIN, m));
   }
 
-  // 18 种攻击属性按克制倍率降序排列（同倍率按 TYPE_ORDER 顺序）。
-  function rankAttackTypes(defenderTypes) {
-    return TYPES.map(function (t, idx) {
-      return { type: t, mult: effectiveness(t, defenderTypes), idx: idx };
-    }).sort(function (a, b) {
-      return b.mult - a.mult || a.idx - b.idx;
-    });
-  }
-
-  // 评估一只我方宝可梦对阵敌方属性组合（只看属性，不看等级/能力值）。
-  function evaluateMember(myTypes, enemyTypes) {
-    var offense = 0;
-    var attackTypes = [];
-    myTypes.forEach(function (t) {
-      var m = effectiveness(t, enemyTypes);
-      if (m > offense) {
-        offense = m;
-        attackTypes = [t];
-      } else if (m === offense && m > 0) {
-        attackTypes.push(t);
-      }
-    });
+  // 评估「把某个属性当作我方属性」时对阵敌方属性组合的攻防表现。
+  // 进攻：该属性攻击招式打敌方的倍率；防守：敌方各本系属性打该属性的最高倍率。
+  function evaluateType(candidateType, enemyTypes) {
+    var offense = effectiveness(candidateType, enemyTypes);
 
     var incoming = 0;
     var incomingTypes = [];
-    var incomingByType = enemyTypes.map(function (t) {
-      var m = effectiveness(t, myTypes);
+    enemyTypes.forEach(function (t) {
+      var m = effectiveness(t, [candidateType]);
       if (m > incoming) {
         incoming = m;
         incomingTypes = [t];
       } else if (m === incoming && m > 0) {
         incomingTypes.push(t);
       }
-      return { type: t, mult: m };
     });
 
     var score = 0;
@@ -95,31 +74,30 @@
     }
 
     return {
+      type: candidateType,
       offense: offense,
       stabOffense: offense * STAB,
-      attackTypes: attackTypes,
       incoming: incoming,
       incomingTypes: incomingTypes,
-      incomingByType: incomingByType,
       score: score
     };
   }
 
-  // 按推荐度（评分）从高到低排序队伍成员。
-  function recommendTeam(teamMons, enemyTypes) {
-    return teamMons.map(function (mon, index) {
-      var ev = evaluateMember(mon.types, enemyTypes);
-      return Object.assign({ mon: mon, index: index }, ev);
+  // 18 种候选属性按综合评分排序（同分依次比较进攻高、承伤低、属性表顺序）。
+  function rankCandidateTypes(enemyTypes) {
+    return TYPES.map(function (t, idx) {
+      var ev = evaluateType(t, enemyTypes);
+      ev.idx = idx;
+      return ev;
     }).sort(function (a, b) {
-      return b.score - a.score || b.offense - a.offense || a.incoming - b.incoming || a.index - b.index;
+      return b.score - a.score || b.offense - a.offense || a.incoming - b.incoming || a.idx - b.idx;
     });
   }
 
   window.PokeCatchHelper = {
     effectiveness: effectiveness,
-    rankAttackTypes: rankAttackTypes,
-    evaluateMember: evaluateMember,
-    recommendTeam: recommendTeam,
+    evaluateType: evaluateType,
+    rankCandidateTypes: rankCandidateTypes,
     byId: byId
   };
 
@@ -174,48 +152,12 @@
     return "tone-bad";
   }
 
-  // ---------- 状态 ----------
-
-  function loadTeam() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return [];
-      var ids = JSON.parse(raw);
-      if (!Array.isArray(ids)) return [];
-      var seen = new Set();
-      return ids.filter(function (id) {
-        if (typeof id !== "number" || !byId.has(id) || seen.has(id)) return false;
-        seen.add(id);
-        return true;
-      }).slice(0, MAX_TEAM);
-    } catch (e) {
-      return [];
-    }
-  }
-
-  function saveTeam() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.team));
-    } catch (e) {
-      // 隐私模式等 localStorage 不可用时忽略
-    }
-  }
-
   var state = {
     enemyTypes: [],
     enemySpeciesId: null,
-    team: loadTeam()
+    sortKey: "score",
+    sortDir: "desc"
   };
-
-  var toastTimer = null;
-  function toast(msg) {
-    var el = $("#toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2000);
-  }
 
   // ---------- 渲染 ----------
 
@@ -249,141 +191,105 @@
     }
   }
 
+  function sortValue(row, key) {
+    return key === "incoming" ? row.incoming : row[key];
+  }
+
   function renderEnemyReport() {
     var el = $("#enemy-report");
     if (!state.enemyTypes.length) {
-      el.innerHTML = '<p class="hint">选择对手属性后，这里会列出 18 种攻击属性的克制倍率。</p>';
-      return;
-    }
-    var ranked = rankAttackTypes(state.enemyTypes);
-    var best = ranked.filter(function (r) { return r.mult === ranked[0].mult; });
-    var groups = [
-      { mult: 4, tone: "great", label: "效果绝佳" },
-      { mult: 2, tone: "good", label: "效果较好" },
-      { mult: 1, tone: "neutral", label: "一般效果" },
-      { mult: 0.5, tone: "poor", label: "效果不佳" },
-      { mult: 0.25, tone: "bad", label: "效果很差" },
-      { mult: 0, tone: "immune", label: "无效" }
-    ];
-    var html = '<h3 class="report-title">攻击属性克制排行</h3>';
-    html += '<p class="best-line"><span>最佳攻击属性：</span>' +
-      best.map(function (r) { return typeChip(r.type); }).join("") +
-      '<span class="best-mult">×' + fmtMult(best[0].mult) + "</span></p>";
-
-    groups.forEach(function (g) {
-      var rows = ranked.filter(function (r) { return r.mult === g.mult; });
-      if (!rows.length) return;
-      html += '<div class="eff-group tone-' + g.tone + '">' +
-        '<div class="eff-head"><span class="eff-mult">×' + fmtMult(g.mult) + '</span><span class="eff-label">' + g.label + "</span></div>" +
-        '<div class="eff-chips">' + rows.map(function (r) { return typeChip(r.type); }).join("") + "</div>" +
-        "</div>";
-    });
-    el.innerHTML = html;
-  }
-
-  function renderTeamList() {
-    var list = $("#team-list");
-    $("#team-count").textContent = state.team.length + " / " + MAX_TEAM;
-    if (!state.team.length) {
-      list.innerHTML = '<li class="hint team-empty">还没有添加宝可梦。最多可添加 ' + MAX_TEAM + " 只。</li>";
-      return;
-    }
-    list.innerHTML = state.team.map(function (id, i) {
-      var mon = byId.get(id);
-      return '<li class="mon-row">' +
-        '<span class="mon-order">' + (i + 1) + "</span>" +
-        '<span class="mon-name">' + esc(mon.name) + "</span>" +
-        '<span class="mon-types">' + mon.types.map(typeChip).join("") + "</span>" +
-        '<button type="button" class="ghost-btn remove-btn" data-remove="' + mon.id + '" aria-label="移除 ' + esc(mon.name) + '">移除</button>' +
-        "</li>";
-    }).join("");
-  }
-
-  function renderTeamRecommendation() {
-    var el = $("#team-recommendation");
-    if (!state.enemyTypes.length) {
-      el.innerHTML = '<p class="hint">在左侧选择对手属性后，这里会给出队伍的上场推荐。</p>';
-      return;
-    }
-    if (!state.team.length) {
-      el.innerHTML = '<p class="hint">添加你的宝可梦后，这里会按克制关系排序并推荐上场。</p>';
+      el.innerHTML = '<p class="hint">选择对手属性后，这里会列出 18 种属性的进攻、防守倍率与综合推荐。</p>';
       return;
     }
 
-    var mons = state.team.map(function (id) { return byId.get(id); });
-    var picks = recommendTeam(mons, state.enemyTypes);
-    var top = picks[0];
-    var topScore = top.score;
-    var tiedTop = picks.filter(function (p) { return p.score > 0 && p.score === topScore; });
+    var ranked = rankCandidateTypes(state.enemyTypes);
+    var top = ranked[0];
+    var bestScore = top.score;
+    var tied = ranked.filter(function (r) { return r.score > 0 && r.score === bestScore; });
     var enemyNames = state.enemyTypes.map(function (t) { return NAMES[t]; }).join("／");
-    var html = "";
 
+    var html = "";
     if (top.score > 0) {
-      var bestAtk = top.attackTypes.map(function (t) { return "<b>" + esc(NAMES[t]) + "</b>"; }).join("、");
-      var incText;
-      if (top.incoming === 0) {
-        incText = "免疫对手全部本系属性（×0）";
-      } else {
-        incText = "敌方本系对你的最高倍率为 " +
-          top.incomingTypes.map(function (t) { return "<b>" + esc(NAMES[t]) + "</b>"; }).join("、") +
+      var incText = top.incoming === 0
+        ? "免疫对手全部本系属性（×0）"
+        : "敌方本系最高为 " + top.incomingTypes.map(function (t) { return "<b>" + esc(NAMES[t]) + "</b>"; }).join("、") +
           " ×" + fmtMult(top.incoming);
-      }
       html += '<div class="pick-card">' +
-        '<div class="pick-kicker">推荐上场</div>' +
-        '<div class="pick-name">' + esc(top.mon.name) +
-        '<span class="pick-types">' + top.mon.types.map(typeChip).join("") + "</span>" +
-        (tiedTop.length > 1
-          ? '<span class="pick-tie">与 ' + tiedTop.slice(1).map(function (p) { return esc(p.mon.name); }).join("、") + " 并列</span>"
+        '<div class="pick-kicker">综合推荐</div>' +
+        '<div class="pick-name">' + typeChip(top.type) +
+        (tied.length > 1
+          ? '<span class="pick-tie">与 ' + tied.slice(1).map(function (r) { return typeChip(r.type); }).join("") + " 并列</span>"
           : "") +
         "</div>" +
-        '<p class="pick-reason">' + bestAtk + " 本系攻击对 " + esc(enemyNames) +
-        " 的倍率为 <b>×" + fmtMult(top.offense) + "</b>（含本系加成 ×" + fmtMult(top.stabOffense) + "）；" +
-        incText + "。</p></div>";
+        '<p class="pick-reason">进攻：对 ' + esc(enemyNames) +
+        " <b>×" + fmtMult(top.offense) + "</b>（含本系 ×" + fmtMult(top.stabOffense) + "）；" +
+        incText + "；综合评分 <b>" + fmtScore(top.score) + "</b>。</p></div>";
     } else {
       html += '<div class="pick-card warn">' +
-        '<div class="pick-kicker">无有效输出</div>' +
-        '<p class="pick-reason">队伍成员的本系属性都被对手免疫（×0），无法造成伤害。</p></div>';
+        '<div class="pick-kicker">无有效进攻属性</div>' +
+        '<p class="pick-reason">18 种属性的攻击都被对手免疫（×0）。</p></div>';
     }
 
+    var sorted = ranked.slice().sort(function (a, b) {
+      var d = sortValue(a, state.sortKey) - sortValue(b, state.sortKey);
+      if (state.sortDir === "desc") d = -d;
+      return d || b.score - a.score || a.idx - b.idx;
+    });
+
+    function th(key, label) {
+      var active = state.sortKey === key;
+      var arrow = active ? (state.sortDir === "desc" ? " ↓" : " ↑") : "";
+      var aria = active ? (state.sortDir === "desc" ? "descending" : "ascending") : "none";
+      return '<th aria-sort="' + aria + '"><button type="button" class="sort-btn' + (active ? " active" : "") +
+        '" data-sort="' + key + '">' + label + arrow + "</button></th>";
+    }
+
+    html += '<h3 class="report-title">18 种属性：进攻 / 防守 / 综合评分</h3>';
     html += '<div class="table-wrap"><table class="picks"><thead><tr>' +
-      "<th>#</th><th>宝可梦</th><th>进攻倍率</th><th>承伤倍率</th><th>评分</th>" +
+      "<th>属性</th>" + th("offense", "进攻倍率") + th("incoming", "承伤倍率") + th("score", "综合评分") +
       "</tr></thead><tbody>";
 
-    html += picks.map(function (p, i) {
-      var isTop = p.score > 0 && p.score === topScore;
-      var atkCell = p.offense > 0
-        ? '<div class="mult-val ' + attackTone(p.offense) + '">×' + fmtMult(p.offense) + "</div>" +
-          '<div class="mult-sub">' + p.attackTypes.map(function (t) { return esc(NAMES[t]); }).join("、") +
-          " · 本系 ×" + fmtMult(p.stabOffense) + "</div>"
-        : '<div class="mult-val tone-immune">×0</div><div class="mult-sub">本系无法命中</div>';
-      var incCell = p.incoming === 0
+    html += sorted.map(function (row) {
+      var isBest = row.score > 0 && row.score === bestScore;
+      var atkCell = row.offense > 0
+        ? '<div class="mult-val ' + attackTone(row.offense) + '">×' + fmtMult(row.offense) + "</div>" +
+          '<div class="mult-sub">含本系 ×' + fmtMult(row.stabOffense) + "</div>"
+        : '<div class="mult-val tone-immune">×0</div><div class="mult-sub">无法命中</div>';
+      var incCell = row.incoming === 0
         ? '<div class="mult-val tone-great">免疫</div><div class="mult-sub">敌方本系全部 ×0</div>'
-        : '<div class="mult-val ' + incomingTone(p.incoming) + '">×' + fmtMult(p.incoming) + "</div>" +
-          '<div class="mult-sub">' + p.incomingTypes.map(function (t) { return esc(NAMES[t]); }).join("、") + "（敌方本系）</div>";
-      return '<tr class="' + (isTop ? "top-row" : "") + '">' +
-        '<td class="rank">' + (i + 1) + "</td>" +
-        '<td><div class="mon-name">' + esc(p.mon.name) + (isTop ? ' <span class="rec-pill">' + (i === 0 ? "推荐" : "并列") + "</span>" : "") + "</div>" +
-        '<div class="mon-types">' + p.mon.types.map(typeChip).join("") + "</div></td>" +
+        : '<div class="mult-val ' + incomingTone(row.incoming) + '">×' + fmtMult(row.incoming) + "</div>" +
+          '<div class="mult-sub">' + row.incomingTypes.map(function (t) { return esc(NAMES[t]); }).join("、") +
+          "（敌方本系）</div>";
+      return '<tr class="' + (isBest ? "top-row" : "") + '">' +
+        '<td><div class="type-cell">' + typeChip(row.type) +
+        (isBest ? ' <span class="rec-pill">推荐</span>' : "") + "</div></td>" +
         "<td>" + atkCell + "</td>" +
         "<td>" + incCell + "</td>" +
-        '<td class="score' + (isTop ? " score-top" : "") + '">' + fmtScore(p.score) + "</td>" +
+        '<td class="score' + (isBest ? " score-top" : "") + '">' + fmtScore(row.score) + "</td>" +
         "</tr>";
     }).join("");
 
     html += "</tbody></table></div>";
     el.innerHTML = html;
+
+    Array.prototype.forEach.call(el.querySelectorAll(".sort-btn"), function (btn) {
+      btn.addEventListener("click", function () {
+        var key = btn.dataset.sort;
+        if (state.sortKey === key) {
+          state.sortDir = state.sortDir === "desc" ? "asc" : "desc";
+        } else {
+          state.sortKey = key;
+          state.sortDir = key === "incoming" ? "asc" : "desc";
+        }
+        renderEnemyReport();
+      });
+    });
   }
 
   function renderEnemy() {
     renderTypePickerState();
     renderEnemySelection();
     renderEnemyReport();
-    renderTeamRecommendation();
-  }
-
-  function renderTeam() {
-    renderTeamList();
-    renderTeamRecommendation();
   }
 
   // ---------- 交互 ----------
@@ -455,8 +361,8 @@
     }
 
     function render(query) {
-      var hits = findMatches(query);
       if (!query.trim()) { close(); return; }
+      var hits = findMatches(query);
       resultsEl.hidden = false;
       if (!hits.length) {
         resultsEl.innerHTML = '<li class="result-empty">没有找到匹配的宝可梦</li>';
@@ -498,44 +404,14 @@
     });
   }
 
-  function addToTeam(mon) {
-    if (state.team.indexOf(mon.id) !== -1) {
-      toast("队伍里已经有 " + mon.name + " 了");
-      return;
-    }
-    if (state.team.length >= MAX_TEAM) {
-      toast("队伍最多 " + MAX_TEAM + " 只宝可梦");
-      return;
-    }
-    state.team.push(mon.id);
-    saveTeam();
-    renderTeam();
-  }
-
   function init() {
     buildTypePicker();
-
     setupSearch($("#enemy-search"), $("#enemy-results"), function (mon) {
       state.enemyTypes = mon.types.slice();
       state.enemySpeciesId = mon.id;
       renderEnemy();
     });
-
-    setupSearch($("#team-search"), $("#team-results"), function (mon) {
-      addToTeam(mon);
-    });
-
-    $("#team-list").addEventListener("click", function (e) {
-      var btn = e.target.closest("[data-remove]");
-      if (!btn) return;
-      var id = Number(btn.dataset.remove);
-      state.team = state.team.filter(function (x) { return x !== id; });
-      saveTeam();
-      renderTeam();
-    });
-
     renderEnemy();
-    renderTeam();
   }
 
   if (document.readyState === "loading") {
