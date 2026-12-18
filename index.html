@@ -3,20 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>pokecatch 属性克制助手</title>
+  <title>pokecatch 属性助手</title>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
   <header class="hero">
     <div class="hero-inner">
       <p class="eyebrow">pokecatch · 离线工具</p>
-      <h1>属性克制助手</h1>
-      <p class="lede">选出对手的属性（最多两种），同时看进攻与防守两侧的倍率，得到综合最优的属性推荐。</p>
+      <h1>属性助手</h1>
+      <p class="lede">用属性克制助手看对手的进攻与防守倍率；用能力排行查询属性组合与宝可梦的能力清单。两者联动，点击克制结果中的属性即可穿透到排行。</p>
     </div>
   </header>
 
   <main class="layout single">
-    <section class="panel" aria-labelledby="enemy-title">
+    <nav class="tabs" role="tablist" aria-label="工具切换">
+      <button type="button" class="tab-btn active" id="tab-helper" role="tab" aria-selected="true" aria-controls="panel-helper" data-tab="helper">属性克制助手</button>
+      <button type="button" class="tab-btn" id="tab-ranking" role="tab" aria-selected="false" aria-controls="panel-ranking" data-tab="ranking" tabindex="-1">能力排行</button>
+    </nav>
+
+    <section class="panel" id="panel-helper" role="tabpanel" aria-labelledby="tab-helper">
       <div class="panel-head">
         <h2 id="enemy-title">选择对手属性</h2>
       </div>
@@ -32,11 +37,70 @@
       <div id="enemy-selection" class="selection"></div>
       <div id="enemy-report" class="report"></div>
     </section>
+
+    <section class="panel" id="panel-ranking" role="tabpanel" aria-labelledby="tab-ranking" hidden>
+      <div class="panel-head panel-head-split">
+        <h2 id="ranking-title">能力排行</h2>
+        <div class="seg" role="group" aria-label="排行口径">
+          <button type="button" class="seg-btn" data-mode="universal">通用能力</button>
+          <button type="button" class="seg-btn" data-mode="vs">对阵当前对手</button>
+        </div>
+      </div>
+
+      <div id="ranking-opponent" class="ranking-opponent"></div>
+
+      <div class="filter-box" id="ranking-filters">
+        <div class="filter-row">
+          <span class="filter-label">组合大小</span>
+          <div class="seg seg-sm" role="group" aria-label="组合大小">
+            <button type="button" class="seg-btn" data-size="all">全部</button>
+            <button type="button" class="seg-btn" data-size="single">单属性</button>
+            <button type="button" class="seg-btn" data-size="dual">双属性</button>
+          </div>
+          <div class="matchup-filters" id="matchup-filters">
+            <label class="inline-field">进攻 ≥
+              <select id="filter-min-offense">
+                <option value="">不限</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </label>
+            <label class="inline-field">承伤 ≤
+              <select id="filter-max-incoming">
+                <option value="">不限</option>
+                <option value="1">1×</option>
+                <option value="0.5">0.5×</option>
+                <option value="0">0×（免疫）</option>
+              </select>
+            </label>
+          </div>
+          <span class="filter-note" id="matchup-note">对局筛选仅在对阵当前对手口径生效</span>
+          <button type="button" class="ghost-btn" id="reset-filters">重置筛选</button>
+        </div>
+
+        <div class="filter-group">
+          <div class="filter-label">属性包含 <small>同时满足全部所选（AND）</small></div>
+          <div id="include-picker" class="chip-picker" role="group" aria-label="属性包含"></div>
+        </div>
+        <div class="filter-group">
+          <div class="filter-label">属性排除 <small>命中任一即剔除</small></div>
+          <div id="exclude-picker" class="chip-picker" role="group" aria-label="属性排除"></div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">稀有度 <small>仅筛选展开的宝可梦清单</small></span>
+          <div class="rarity-picker" id="rarity-picker" role="group" aria-label="稀有度"></div>
+        </div>
+      </div>
+
+      <div id="ranking-summary" class="ranking-summary"></div>
+      <div id="ranking-table-wrap"></div>
+    </section>
   </main>
 
   <footer class="foot">
-    <p>数据来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code> 与 721 只宝可梦图鉴（中文名来自 zh-Hans 语言包）。进攻倍率对对手各属性连乘后限制在 0–4；本系加成 ×1.5。</p>
-    <p>口径：进攻倍率 = 该属性攻击招式打对手属性组合的倍率；承伤倍率 = 对手本系属性打该属性的最高倍率。防守收益 = 承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25；评分 = 进攻倍率 × 防守收益（进攻为 0 时评分为 0）。点击表头可切换排序。</p>
+    <p>数据全部来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code>、721 只宝可梦图鉴（属性、种族值、legendary/mythical/baby、捕获率）与 zh-Hans 语言包中文名，未使用外部图鉴数据。</p>
+    <p>克制助手：进攻倍率 = 该属性攻击招式打对手属性组合的倍率；承伤倍率 = 对手本系属性打该属性的最高倍率。防守收益：承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25；评分 = 进攻倍率 × 防守收益（进攻 0× 时为 0）。</p>
+    <p>能力排行：只收录图鉴中实际存在的 127 个属性组合。通用能力 = 通用进攻均倍率（18 种防守属性上本系最高倍率的平均）÷ 通用承伤均倍率（18 种攻击属性打该组合的平均）；对阵当前对手 = 组合对对手的最高本系进攻倍率 × 防守收益。点击组合行展开宝可梦种族值清单，稀有度筛选只作用于该清单。</p>
   </footer>
 
   <script src="data/type-chart.js"></script>
