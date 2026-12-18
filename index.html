@@ -87,8 +87,8 @@
           <div id="exclude-picker" class="chip-picker" role="group" aria-label="属性排除"></div>
         </div>
         <div class="filter-row">
-          <span class="filter-label">稀有度 <small>仅筛选展开的宝可梦清单</small></span>
-          <div class="rarity-picker" id="rarity-picker" role="group" aria-label="稀有度"></div>
+          <span class="filter-label">稀有度 <small>游戏内稀有度，仅筛选展开的宝可梦清单</small></span>
+          <div class="tier-picker" id="tier-picker" role="group" aria-label="稀有度"></div>
         </div>
       </div>
 
@@ -98,9 +98,9 @@
   </main>
 
   <footer class="foot">
-    <p>数据全部来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code>、721 只宝可梦图鉴（属性、种族值、legendary/mythical/baby、捕获率）与 zh-Hans 语言包中文名，未使用外部图鉴数据。</p>
+    <p>数据全部来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code>、721 只宝可梦图鉴（属性、种族值、捕获率）、按游戏图鉴 <code>tiers</code>/<code>tierIndex</code> 规则计算的游戏内稀有度（常见 / 少见 / 稀有 / 传说）、zh-Hans 语言包中文名，以及游戏素材 <code>assets/pokemon/{id}.png</code> 像素图（已保存为本地文件 assets/sprites/），未使用外部图鉴数据。</p>
     <p>克制助手：进攻倍率 = 该属性攻击招式打对手属性组合的倍率；承伤倍率 = 对手本系属性打该属性的最高倍率。防守收益：承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25；评分 = 进攻倍率 × 防守收益（进攻 0× 时为 0）。</p>
-    <p>能力排行：只收录图鉴中实际存在的 127 个属性组合。通用能力 = 通用进攻均倍率（18 种防守属性上本系最高倍率的平均）÷ 通用承伤均倍率（18 种攻击属性打该组合的平均）；对阵当前对手 = 组合对对手的最高本系进攻倍率 × 防守收益。点击组合行展开宝可梦种族值清单，稀有度筛选只作用于该清单。</p>
+    <p>能力排行：只收录图鉴中实际存在的 127 个属性组合。通用能力 = 通用进攻均倍率（18 种防守属性上本系最高倍率的平均）÷ 通用承伤均倍率（18 种攻击属性打该组合的平均）；对阵当前对手 = 组合对对手的最高本系进攻倍率 × 防守收益。点击组合行展开宝可梦种族值清单（含图片），稀有度筛选只作用于该清单。</p>
   </footer>
 
   <script src="data/type-chart.js"></script>

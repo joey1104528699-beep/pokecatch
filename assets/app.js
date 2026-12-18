@@ -18,8 +18,16 @@
     ["spd", "特防"],
     ["spe", "速度"]
   ];
-  var RARITY_ORDER = ["normal", "baby", "legendary", "mythical"];
-  var RARITY_LABELS = { normal: "普通", baby: "幼年", legendary: "传说", mythical: "幻兽" };
+  // 游戏内稀有度（TIERS）及官中译名（lang-zh-Hans）
+  var TIER_ORDER = ["common", "uncommon", "rare", "legendary", "unique", "mega"];
+  var TIER_LABELS = {
+    common: "常见",
+    uncommon: "少见",
+    rare: "稀有",
+    legendary: "传说",
+    unique: "独一无二",
+    mega: "至尊"
+  };
 
   var TYPE_COLORS = {
     normal: "#A8A77A",
@@ -54,11 +62,16 @@
       types: row[3],
       stats: stats,
       total: st[0] + st[1] + st[2] + st[3] + st[4] + st[5],
-      rarity: row[5],
+      tier: row[5],
       captureRate: row[6]
     };
     byId.set(mon.id, mon);
     SPECIES.push(mon);
+  });
+
+  // 只保留当前图鉴中实际出现的稀有度（顺序与游戏一致）
+  var TIERS_PRESENT = TIER_ORDER.filter(function (tier) {
+    return SPECIES.some(function (mon) { return mon.tier === tier; });
   });
 
   // ---------- 纯逻辑 ----------
@@ -271,10 +284,10 @@
     return rows;
   }
 
-  function filterSpeciesByRarity(species, rarityList) {
-    if (!rarityList || !rarityList.length) return [];
-    if (rarityList.length === RARITY_ORDER.length) return species.slice();
-    return species.filter(function (mon) { return rarityList.indexOf(mon.rarity) !== -1; });
+  function filterSpeciesByTier(species, tierList) {
+    if (!tierList || !tierList.length) return [];
+    if (tierList.length === TIERS_PRESENT.length) return species.slice();
+    return species.filter(function (mon) { return tierList.indexOf(mon.tier) !== -1; });
   }
 
   function sortSpecies(species, sortKey, sortDir) {
@@ -298,11 +311,12 @@
     opponentMetrics: opponentMetrics,
     evaluateCombo: evaluateCombo,
     rankCombos: rankCombos,
-    filterSpeciesByRarity: filterSpeciesByRarity,
+    filterSpeciesByTier: filterSpeciesByTier,
     sortSpecies: sortSpecies,
     buildCombos: buildCombos,
     COMBOS: COMBOS,
     SPECIES: SPECIES,
+    TIERS_PRESENT: TIERS_PRESENT,
     byId: byId
   };
 
@@ -334,6 +348,13 @@
 
   function fmtMean(x) {
     return x.toFixed(2);
+  }
+
+  function spriteImg(id, name, width) {
+    width = width || 40;
+    var height = Math.round(width * 56 / 68);
+    return '<img class="sprite" src="assets/sprites/' + id + '.png" alt="' + esc(name) +
+      '" width="' + width + '" height="' + height + '" loading="lazy" decoding="async">';
   }
 
   function textColor(hex) {
@@ -397,7 +418,7 @@
         exclude: [],
         minOffense: "",
         maxIncoming: "",
-        rarity: RARITY_ORDER.slice()
+        tiers: TIERS_PRESENT.slice()
       },
       sortKey: "score",
       sortDir: "desc",
@@ -425,7 +446,9 @@
     }
     var species = state.enemySpeciesId != null ? byId.get(state.enemySpeciesId) : null;
     el.innerHTML =
-      '<span class="selection-label">' + (species ? "对手：" + esc(species.name) : "对手属性：") + "</span>" +
+      '<span class="selection-label">' +
+      (species ? spriteImg(species.id, species.name, 34) + "对手：" + esc(species.name) : "对手属性：") +
+      "</span>" +
       state.enemyTypes.map(function (t) { return typeChip(t); }).join("") +
       '<button type="button" class="ghost-btn" id="clear-enemy">清空</button>';
     var clearBtn = $("#clear-enemy");
@@ -545,11 +568,6 @@
 
   // ---------- 能力排行渲染 ----------
 
-  function currentEnemyLabel() {
-    var species = state.enemySpeciesId != null ? byId.get(state.enemySpeciesId) : null;
-    return species ? esc(species.name) : "";
-  }
-
   function renderRankingOpponent() {
     var el = $("#ranking-opponent");
     if (!state.enemyTypes.length) {
@@ -557,8 +575,10 @@
         '<button type="button" class="ghost-btn" id="go-helper">去选择对手</button>';
       return;
     }
-    var speciesName = currentEnemyLabel();
-    el.innerHTML = '<span class="selection-label">当前对手' + (speciesName ? "（" + speciesName + "）" : "") + "：" + "</span>" +
+    var species = state.enemySpeciesId != null ? byId.get(state.enemySpeciesId) : null;
+    el.innerHTML = '<span class="selection-label">' +
+      (species ? spriteImg(species.id, species.name, 34) : "") +
+      "当前对手" + (species ? "（" + esc(species.name) + "）" : "") + "：" + "</span>" +
       state.enemyTypes.map(function (t) { return typeChip(t); }).join("") +
       '<button type="button" class="ghost-btn" id="go-helper">更换对手</button>';
   }
@@ -585,8 +605,8 @@
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
-    forEachNode("#rarity-picker .rarity-pill", function (btn) {
-      var on = R.filters.rarity.indexOf(btn.dataset.rarity) !== -1;
+    forEachNode("#tier-picker .tier-pill", function (btn) {
+      var on = R.filters.tiers.indexOf(btn.dataset.tier) !== -1;
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     });
@@ -620,7 +640,7 @@
   function speciesDrawerHtml(combo) {
     var R = state.ranking;
     var all = combo.species;
-    var filtered = filterSpeciesByRarity(all, R.filters.rarity);
+    var filtered = filterSpeciesByTier(all, R.filters.tiers);
     var sorted = sortSpecies(filtered, R.speciesSortKey, R.speciesSortDir);
     var comboName = combo.types.map(function (t) { return NAMES[t]; }).join("／");
     var countText = filtered.length === all.length
@@ -652,8 +672,9 @@
       }).join("");
       return "<tr>" +
         '<td class="num-col">#' + String(mon.id).padStart(3, "0") + "</td>" +
-        '<td><span class="species-name">' + esc(mon.name) + "</span></td>" +
-        '<td><span class="rarity-badge rarity-' + mon.rarity + '">' + RARITY_LABELS[mon.rarity] + "</span></td>" +
+        '<td><span class="species-name-wrap">' + spriteImg(mon.id, mon.name, 40) +
+        '<span class="species-name">' + esc(mon.name) + "</span></span></td>" +
+        '<td><span class="tier-badge tier-' + mon.tier + '">' + TIER_LABELS[mon.tier] + "</span></td>" +
         '<td class="num-col">' + mon.captureRate + "</td>" +
         statsTd +
         '<td class="num-col species-total">' + mon.total + "</td>" +
@@ -784,22 +805,22 @@
       });
     });
 
-    var rarityBox = $("#rarity-picker");
-    RARITY_ORDER.forEach(function (r) {
+    var tierBox = $("#tier-picker");
+    TIERS_PRESENT.forEach(function (tier) {
       var btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "rarity-pill rarity-" + r;
-      btn.dataset.rarity = r;
-      btn.textContent = RARITY_LABELS[r];
+      btn.className = "tier-pill tier-" + tier;
+      btn.dataset.tier = tier;
+      btn.textContent = TIER_LABELS[tier];
       btn.setAttribute("aria-pressed", "true");
       btn.addEventListener("click", function () {
-        var arr = state.ranking.filters.rarity;
-        var idx = arr.indexOf(r);
+        var arr = state.ranking.filters.tiers;
+        var idx = arr.indexOf(tier);
         if (idx >= 0) arr.splice(idx, 1);
-        else arr.push(r);
+        else arr.push(tier);
         renderRanking();
       });
-      rarityBox.appendChild(btn);
+      tierBox.appendChild(btn);
     });
   }
 
@@ -877,7 +898,7 @@
     f.exclude = [];
     f.minOffense = "";
     f.maxIncoming = "";
-    f.rarity = RARITY_ORDER.slice();
+    f.tiers = TIERS_PRESENT.slice();
     renderRanking();
   }
 
@@ -996,6 +1017,7 @@
         var row = h.row;
         var idStr = String(row[0]).padStart(3, "0");
         return '<li class="result-item" role="option" tabindex="0" data-id="' + row[0] + '">' +
+          '<span class="result-sprite">' + spriteImg(row[0], row[2], 40) + "</span>" +
           '<span class="result-id">#' + idStr + "</span>" +
           '<span class="result-name">' + esc(row[2]) + "</span>" +
           '<span class="result-key">' + esc(row[1]) + "</span>" +
