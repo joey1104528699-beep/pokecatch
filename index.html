@@ -11,7 +11,7 @@
     <div class="hero-inner">
       <p class="eyebrow">pokecatch · 离线工具</p>
       <h1>属性助手</h1>
-      <p class="lede">用属性克制助手看对手的进攻与防守倍率；用能力排行查询属性组合与宝可梦的能力清单。两者联动，点击克制结果中的属性即可穿透到排行。</p>
+      <p class="lede">用属性克制助手看对手的进攻与防守倍率；用能力排行查询属性组合与宝可梦的能力清单；用下矿按洞窟的三属性挑选属性与组合。点击克制结果中的属性即可穿透到排行。</p>
     </div>
   </header>
 
@@ -19,6 +19,7 @@
     <nav class="tabs" role="tablist" aria-label="工具切换">
       <button type="button" class="tab-btn active" id="tab-helper" role="tab" aria-selected="true" aria-controls="panel-helper" data-tab="helper">属性克制助手</button>
       <button type="button" class="tab-btn" id="tab-ranking" role="tab" aria-selected="false" aria-controls="panel-ranking" data-tab="ranking" tabindex="-1">能力排行</button>
+      <button type="button" class="tab-btn" id="tab-mining" role="tab" aria-selected="false" aria-controls="panel-mining" data-tab="mining" tabindex="-1">下矿</button>
     </nav>
 
     <section class="panel" id="panel-helper" role="tabpanel" aria-labelledby="tab-helper">
@@ -95,16 +96,85 @@
       <div id="ranking-summary" class="ranking-summary"></div>
       <div id="ranking-table-wrap"></div>
     </section>
+
+    <section class="panel" id="panel-mining" role="tabpanel" aria-labelledby="tab-mining" hidden>
+      <div class="panel-head">
+        <h2 id="mining-title">下矿</h2>
+      </div>
+      <p class="hint">下矿即地下通道：每个洞窟固定 3 种洞窟属性；选择洞窟或手动选满 3 个属性后，给出 18 种属性推荐与属性组合排行。</p>
+
+      <div class="cave-picker" id="cave-picker" role="group" aria-label="选择洞窟"></div>
+      <div class="divider"><span>或直接选择洞窟属性（需 3 个；满 3 个时再选会替换最早选的）</span></div>
+      <div id="mining-type-picker" class="type-picker" role="group" aria-label="选择洞窟属性"></div>
+      <div id="mining-selection" class="selection"></div>
+      <div id="mining-report" class="report"></div>
+
+      <h3 class="report-title">属性组合排行</h3>
+      <div class="filter-box" id="mining-filters">
+        <div class="filter-row">
+          <span class="filter-label">组合大小</span>
+          <div class="seg seg-sm" role="group" aria-label="组合大小">
+            <button type="button" class="seg-btn" data-msize="all">全部</button>
+            <button type="button" class="seg-btn" data-msize="single">单属性</button>
+            <button type="button" class="seg-btn" data-msize="dual">双属性</button>
+          </div>
+          <div class="matchup-filters">
+            <label class="inline-field">进攻均倍率 ≥
+              <select id="mining-filter-min-avg">
+                <option value="">不限</option>
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+            <label class="inline-field">最低倍率 ≥
+              <select id="mining-filter-min-offense">
+                <option value="">不限</option>
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+            <label class="inline-field">承伤 ≤
+              <select id="mining-filter-max-incoming">
+                <option value="">不限</option>
+                <option value="1">1×</option>
+                <option value="0.5">0.5×</option>
+                <option value="0">0×（免疫）</option>
+              </select>
+            </label>
+          </div>
+          <button type="button" class="ghost-btn" id="mining-reset-filters">重置筛选</button>
+        </div>
+
+        <div class="filter-group">
+          <div class="filter-label">属性包含 <small>同时满足全部所选（AND）</small></div>
+          <div id="mining-include-picker" class="chip-picker" role="group" aria-label="属性包含"></div>
+        </div>
+        <div class="filter-group">
+          <div class="filter-label">属性排除 <small>命中任一即剔除</small></div>
+          <div id="mining-exclude-picker" class="chip-picker" role="group" aria-label="属性排除"></div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">稀有度 <small>游戏内稀有度，仅筛选展开的宝可梦清单</small></span>
+          <div class="tier-picker" id="mining-tier-picker" role="group" aria-label="稀有度"></div>
+        </div>
+      </div>
+      <div id="mining-summary" class="ranking-summary"></div>
+      <div id="mining-ranking-wrap"></div>
+
+      <div id="mining-single-report" class="report"></div>
+    </section>
   </main>
 
   <footer class="foot">
     <p>数据全部来自 pokecatch-online.app 线上版本：<code>TYPE_CHART</code>、721 只宝可梦图鉴（属性、种族值、捕获率）、按游戏图鉴 <code>tiers</code>/<code>tierIndex</code> 规则计算的游戏内稀有度（常见 / 少见 / 稀有 / 传说）、zh-Hans 语言包中文名，以及游戏素材 <code>assets/pokemon/{id}.png</code> 像素图（已保存为本地文件 assets/sprites/），未使用外部图鉴数据。</p>
     <p>克制助手：进攻倍率 = 该属性攻击招式打对手属性组合的倍率；承伤倍率 = 对手本系属性打该属性的最高倍率。防守收益：承伤 0.25× 或免疫 → ×4，0.5× → ×2，1× → ×1，2× → ×0.5，4× → ×0.25；评分 = 进攻倍率 × 防守收益（进攻 0× 时为 0）。</p>
     <p>能力排行：只收录图鉴中实际存在的 127 个属性组合。通用能力 = 通用进攻均倍率（18 种防守属性上本系最高倍率的平均）÷ 通用承伤均倍率（18 种攻击属性打该组合的平均）；对阵当前对手 = 组合对对手的最高本系进攻倍率 × 防守收益。点击组合行展开宝可梦种族值清单（含图片），稀有度筛选只作用于该清单。</p>
+    <p>下矿：即游戏内的地下通道，洞窟固定对应 3 种洞窟属性（淹没洞窟 水／草／电、熔岩洞窟 火／岩石／地面、结晶洞窟 冰／超能力／钢、幽暗洞窟 幽灵／恶／毒、远古洞窟 龙／格斗／妖精、普通坑道 一般／虫／飞行）。三种洞窟属性按三个独立的单属性目标计算：进攻均倍率 = 对 3 种洞窟属性的最高本系倍率平均（不连乘），最低倍率 = 3 个中的最小值，承伤倍率 = 3 种洞窟属性打该属性组合（双属性连乘）的最高倍率；下矿评分 = 进攻均倍率 × 防守收益（进攻均倍率为 0 时为 0）。</p>
   </footer>
 
   <script src="data/type-chart.js"></script>
   <script src="data/pokemon.js"></script>
+  <script src="data/caves.js"></script>
   <script src="assets/app.js"></script>
 </body>
 </html>

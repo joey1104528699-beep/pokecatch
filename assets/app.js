@@ -5,6 +5,7 @@
   var NAMES = window.TYPE_NAMES;
   var CHART = window.TYPE_CHART;
   var DEX = window.POKEDEX;
+  var CAVES = window.UNDERGROUND_CAVES || [];
 
   var STAB = 1.5;
   var TYPE_EFF_MIN = 0;
@@ -303,6 +304,115 @@
     });
   }
 
+  // 下矿：3 种洞窟属性作为 3 个独立的单属性目标（不连乘）。
+  // 对每个目标 c：进攻 = 候选组合内本系打 c 的最高倍率；承伤 = c 打候选组合（双属性连乘）的倍率；
+  // 进攻均倍率 = 3 个目标最高倍率的平均；最低倍率 = 3 个目标中的最小值；
+  // 承伤倍率 = 3 个目标打候选组合的最高倍率；下矿评分 = 进攻均倍率 × 防守收益。
+  function caveMetrics(candidateTypes, caveTypes) {
+    var perType = caveTypes.map(function (c) {
+      var best = 0;
+      var bestTypes = [];
+      candidateTypes.forEach(function (t) {
+        var m = effectiveness(t, [c]);
+        if (m > best) { best = m; bestTypes = [t]; }
+        else if (m === best && m > 0) { bestTypes.push(t); }
+      });
+      return { type: c, offense: best, attackTypes: bestTypes };
+    });
+
+    var sum = 0;
+    var minOffense = perType.length ? Infinity : 0;
+    var minTypes = [];
+    perType.forEach(function (p) {
+      sum += p.offense;
+      if (p.offense < minOffense) { minOffense = p.offense; minTypes = [p.type]; }
+      else if (p.offense === minOffense) { minTypes.push(p.type); }
+    });
+    var avgOffense = perType.length ? sum / perType.length : 0;
+    if (!perType.length) minOffense = 0;
+
+    var incoming = 0;
+    var incomingTypes = [];
+    caveTypes.forEach(function (c) {
+      var m = effectiveness(c, candidateTypes);
+      if (m > incoming) { incoming = m; incomingTypes = [c]; }
+      else if (m === incoming && m > 0) { incomingTypes.push(c); }
+    });
+
+    var score = 0;
+    if (avgOffense > 0) {
+      var defenseFactor = incoming === 0 ? 4 : 1 / incoming;
+      score = avgOffense * defenseFactor;
+    }
+
+    return {
+      perType: perType,
+      avgOffense: avgOffense,
+      stabAvgOffense: avgOffense * STAB,
+      minOffense: minOffense,
+      minTypes: minTypes,
+      incoming: incoming,
+      incomingTypes: incomingTypes,
+      score: score
+    };
+  }
+
+  function rankCandidateTypesForCave(caveTypes) {
+    return TYPES.map(function (t, idx) {
+      var ev = caveMetrics([t], caveTypes);
+      ev.type = t;
+      ev.idx = idx;
+      return ev;
+    }).sort(function (a, b) {
+      return b.score - a.score || b.avgOffense - a.avgOffense || a.incoming - b.incoming ||
+        b.minOffense - a.minOffense || a.idx - b.idx;
+    });
+  }
+
+  function comboMatchesCaveFilters(combo, ev, filters) {
+    if (filters.size === "single" && combo.types.length !== 1) return false;
+    if (filters.size === "dual" && combo.types.length !== 2) return false;
+    for (var i = 0; i < filters.include.length; i++) {
+      if (combo.types.indexOf(filters.include[i]) === -1) return false;
+    }
+    for (var j = 0; j < filters.exclude.length; j++) {
+      if (combo.types.indexOf(filters.exclude[j]) !== -1) return false;
+    }
+    var minAvg = parseThreshold(filters.minAvgOffense);
+    var minWorst = parseThreshold(filters.minOffense);
+    var maxInc = parseThreshold(filters.maxIncoming);
+    if (minAvg != null && ev.avgOffense < minAvg) return false;
+    if (minWorst != null && ev.minOffense < minWorst) return false;
+    if (maxInc != null && ev.incoming > maxInc) return false;
+    return true;
+  }
+
+  function rankCombosForCave(combos, caveTypes, filters, sortKey, sortDir) {
+    var rows = [];
+    combos.forEach(function (combo) {
+      var m = caveMetrics(combo.types, caveTypes);
+      var ev = {
+        combo: combo,
+        perType: m.perType,
+        avgOffense: m.avgOffense,
+        stabAvgOffense: m.stabAvgOffense,
+        minOffense: m.minOffense,
+        minTypes: m.minTypes,
+        incoming: m.incoming,
+        incomingTypes: m.incomingTypes,
+        score: m.score
+      };
+      if (comboMatchesCaveFilters(combo, ev, filters)) rows.push(ev);
+    });
+    rows.sort(function (a, b) {
+      var d = a[sortKey] - b[sortKey];
+      if (sortDir === "desc") d = -d;
+      return d || b.score - a.score || b.avgOffense - a.avgOffense || a.incoming - b.incoming ||
+        b.minOffense - a.minOffense || a.combo.idx - b.combo.idx;
+    });
+    return rows;
+  }
+
   window.PokeCatchHelper = {
     effectiveness: effectiveness,
     evaluateType: evaluateType,
@@ -311,6 +421,10 @@
     opponentMetrics: opponentMetrics,
     evaluateCombo: evaluateCombo,
     rankCombos: rankCombos,
+    caveMetrics: caveMetrics,
+    rankCandidateTypesForCave: rankCandidateTypesForCave,
+    rankCombosForCave: rankCombosForCave,
+    CAVES: CAVES,
     filterSpeciesByTier: filterSpeciesByTier,
     sortSpecies: sortSpecies,
     buildCombos: buildCombos,
@@ -404,6 +518,13 @@
     return "tone-bad";
   }
 
+  function caveOffenseTone(m) {
+    if (m >= 1.5) return "tone-great";
+    if (m >= 1) return "tone-neutral";
+    if (m === 0) return "tone-immune";
+    return "tone-poor";
+  }
+
   var state = {
     activeTab: "helper",
     enemyTypes: [],
@@ -416,6 +537,26 @@
         size: "all",
         include: [],
         exclude: [],
+        minOffense: "",
+        maxIncoming: "",
+        tiers: TIERS_PRESENT.slice()
+      },
+      sortKey: "score",
+      sortDir: "desc",
+      speciesSortKey: "total",
+      speciesSortDir: "desc",
+      expandedCombo: null
+    },
+    mining: {
+      caveKey: null,
+      caveTypes: [],
+      helperSortKey: "score",
+      helperSortDir: "desc",
+      filters: {
+        size: "all",
+        include: [],
+        exclude: [],
+        minAvgOffense: "",
         minOffense: "",
         maxIncoming: "",
         tiers: TIERS_PRESENT.slice()
@@ -637,8 +778,7 @@
       '<span class="summary-desc">' + desc + "</span></div>" + hint;
   }
 
-  function speciesDrawerHtml(combo) {
-    var R = state.ranking;
+  function speciesDrawerHtml(combo, R) {
     var all = combo.species;
     var filtered = filterSpeciesByTier(all, R.filters.tiers);
     var sorted = sortSpecies(filtered, R.speciesSortKey, R.speciesSortDir);
@@ -770,7 +910,7 @@
         '<td class="score' + (isBest ? " score-top" : "") + '">' + fmtScore(row.score) + "</td>" +
         "</tr>";
       if (expandedNow) {
-        tr += '<tr class="drawer-row"><td colspan="4">' + speciesDrawerHtml(combo) + "</td></tr>";
+        tr += '<tr class="drawer-row"><td colspan="4">' + speciesDrawerHtml(combo, R) + "</td></tr>";
       }
       return tr;
     }).join("");
@@ -902,10 +1042,512 @@
     renderRanking();
   }
 
+  // ---------- 下矿渲染 ----------
+
+  function sameTypeSet(a, b) {
+    if (a.length !== b.length) return false;
+    return a.every(function (t) { return b.indexOf(t) !== -1; }) &&
+      b.every(function (t) { return a.indexOf(t) !== -1; });
+  }
+
+  function syncMiningCave() {
+    var M = state.mining;
+    var cave = CAVES.find(function (c) { return sameTypeSet(c.types, M.caveTypes); }) || null;
+    M.caveKey = cave ? cave.key : null;
+  }
+
+  function caveLabel(types) {
+    var cave = CAVES.find(function (c) { return sameTypeSet(c.types, types); });
+    return cave ? cave.name : types.map(function (t) { return NAMES[t]; }).join("／");
+  }
+
+  function renderCavePickerState() {
+    forEachNode("#cave-picker .cave-btn", function (btn) {
+      var on = state.mining.caveKey === btn.dataset.cave;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function renderMiningTypePickerState() {
+    forEachNode("#mining-type-picker .type-pick", function (btn) {
+      var on = state.mining.caveTypes.indexOf(btn.dataset.type) !== -1;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function renderMiningSelection() {
+    var el = $("#mining-selection");
+    var types = state.mining.caveTypes;
+    if (!types.length) {
+      el.innerHTML = '<span class="hint">尚未选择洞窟属性</span>';
+      return;
+    }
+    var cave = CAVES.find(function (c) { return c.key === state.mining.caveKey; });
+    var need = 3 - types.length;
+    el.innerHTML =
+      '<span class="selection-label">' + (cave ? "洞窟：" + esc(cave.name) : "洞窟属性：") + "</span>" +
+      types.map(function (t) { return typeChip(t); }).join("") +
+      (need > 0 ? '<span class="hint">已选 ' + types.length + "/3，还需选择 " + need + " 个洞窟属性</span>" : "") +
+      '<button type="button" class="ghost-btn" data-mining-clear>清空</button>';
+  }
+
+  function perCaveText(ev) {
+    return ev.perType.map(function (p) {
+      return esc(NAMES[p.type]) + " ×" + fmtMult(p.offense);
+    }).join(" · ");
+  }
+
+  function renderMiningReport() {
+    var el = $("#mining-report");
+    var singleEl = $("#mining-single-report");
+    var types = state.mining.caveTypes;
+    if (types.length !== 3) {
+      el.innerHTML = '<p class="hint">' +
+        (types.length
+          ? "已选 " + types.length + " 个洞窟属性，还需 " + (3 - types.length) + " 个后显示组合推荐。"
+          : "选择洞窟或手动选满 3 个洞窟属性后，这里会给出属性组合推荐与排行。") +
+        "</p>";
+      if (singleEl) singleEl.innerHTML = "";
+      return;
+    }
+
+    var M = state.mining;
+    var caveName = caveLabel(types);
+    var recRows = rankCombosForCave(COMBOS, types, M.filters, "score", "desc").slice(0, 3);
+    var html = "";
+
+    if (recRows.length) {
+      html += '<div class="pick-card">' +
+        '<div class="pick-kicker">组合推荐 · ' + esc(caveName) + "</div>" +
+        '<div class="combo-recs">' +
+        recRows.map(function (row, i) {
+          var incText = row.incoming === 0 ? "免疫" : "×" + fmtMult(row.incoming);
+          return '<button type="button" class="combo-rec" data-combo-drill="' + esc(row.combo.key) + '">' +
+            '<span class="rec-rank">' + (i + 1) + "</span>" +
+            '<span class="combo-chips">' + row.combo.types.map(function (t) { return typeChip(t); }).join("") + "</span>" +
+            '<span class="rec-score">' + fmtScore(row.score) + "</span>" +
+            '<span class="rec-sub">进攻均 ×' + fmtMult(row.avgOffense) + "（" + perCaveText(row) + "）· 最低 ×" +
+            fmtMult(row.minOffense) + " · 承伤 " + incText + "</span></button>";
+        }).join("") +
+        "</div>" +
+        '<p class="pick-reason">按当前筛选与下矿评分排序；点击组合可在下方排行中筛选该组合。</p></div>';
+    } else {
+      html += '<div class="pick-card warn">' +
+        '<div class="pick-kicker">没有可推荐的属性组合</div>' +
+        '<p class="pick-reason">当前筛选条件下没有符合条件的属性组合，可在下方重置筛选。</p></div>';
+    }
+    html += '<p class="drill-hint">点击组合或下方 18 种单属性参考中的属性标签，可在排行中筛选。</p>';
+    el.innerHTML = html;
+
+    if (!singleEl) return;
+
+    var ranked = rankCandidateTypesForCave(types);
+    var bestScore = ranked[0].score;
+    var sorted = ranked.slice().sort(function (a, b) {
+      var key = M.helperSortKey;
+      var d = a[key] - b[key];
+      if (M.helperSortDir === "desc") d = -d;
+      return d || b.score - a.score || b.avgOffense - a.avgOffense || a.incoming - b.incoming ||
+        b.minOffense - a.minOffense || a.idx - b.idx;
+    });
+
+    function th(key, label) {
+      var active = M.helperSortKey === key;
+      var arrow = active ? (M.helperSortDir === "desc" ? " ↓" : " ↑") : "";
+      var aria = active ? (M.helperSortDir === "desc" ? "descending" : "ascending") : "none";
+      return '<th aria-sort="' + aria + '"><button type="button" class="sort-btn' + (active ? " active" : "") +
+        '" data-mining-sort="' + key + '">' + label + arrow + "</button></th>";
+    }
+
+    var shtml = '<h3 class="report-title">18 种单属性参考：对 3 种洞窟属性的进攻 / 最低 / 承伤 / 下矿评分</h3>';
+    shtml += '<div class="table-wrap"><table class="picks"><thead><tr>' +
+      "<th>属性</th>" + th("avgOffense", "进攻均倍率") + th("minOffense", "最低倍率") +
+      th("incoming", "承伤倍率") + th("score", "下矿评分") +
+      "</tr></thead><tbody>";
+
+    shtml += sorted.map(function (row) {
+      var isBest = row.score > 0 && row.score === bestScore;
+      var minNames = row.minTypes.map(function (t) { return esc(NAMES[t]); }).join("、");
+      var incCell = row.incoming === 0
+        ? '<div class="mult-val tone-great">免疫</div><div class="mult-sub">洞窟属性全部 ×0</div>'
+        : '<div class="mult-val ' + incomingTone(row.incoming) + '">×' + fmtMult(row.incoming) + "</div>" +
+          '<div class="mult-sub">' + row.incomingTypes.map(function (t) { return esc(NAMES[t]); }).join("、") +
+          "（洞窟属性）</div>";
+      return '<tr class="' + (isBest ? "top-row" : "") + '">' +
+        '<td><div class="type-cell">' + typeChip(row.type, { drill: true }) +
+        (isBest ? ' <span class="rec-pill">推荐</span>' : "") + "</div></td>" +
+        '<td><div class="mult-val ' + caveOffenseTone(row.avgOffense) + '">×' + fmtMult(row.avgOffense) + "</div>" +
+        '<div class="mult-sub">' + perCaveText(row) + "</div>" +
+        '<div class="mult-sub">本系均 ×' + fmtMult(row.stabAvgOffense) + "</div></td>" +
+        '<td><div class="mult-val ' + attackTone(row.minOffense) + '">×' + fmtMult(row.minOffense) + "</div>" +
+        '<div class="mult-sub">最差：' + minNames + "</div></td>" +
+        "<td>" + incCell + "</td>" +
+        '<td class="score' + (isBest ? " score-top" : "") + '">' + fmtScore(row.score) + "</td>" +
+        "</tr>";
+    }).join("");
+
+    shtml += "</tbody></table></div>";
+    singleEl.innerHTML = shtml;
+  }
+
+  function syncMiningControls() {
+    var M = state.mining;
+    renderCavePickerState();
+    renderMiningTypePickerState();
+    forEachNode("#panel-mining [data-msize]", function (btn) {
+      var on = btn.dataset.msize === M.filters.size;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    forEachNode("#mining-include-picker .chip-pick, #mining-exclude-picker .chip-pick", function (btn) {
+      var arr = M.filters[btn.dataset.mpick];
+      var on = arr.indexOf(btn.dataset.type) !== -1;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    forEachNode("#mining-tier-picker .tier-pill", function (btn) {
+      var on = M.filters.tiers.indexOf(btn.dataset.mtier) !== -1;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    var minAvg = $("#mining-filter-min-avg");
+    var minOff = $("#mining-filter-min-offense");
+    var maxInc = $("#mining-filter-max-incoming");
+    if (minAvg) minAvg.value = M.filters.minAvgOffense;
+    if (minOff) minOff.value = M.filters.minOffense;
+    if (maxInc) maxInc.value = M.filters.maxIncoming;
+  }
+
+  function renderMiningRanking() {
+    var M = state.mining;
+    var types = M.caveTypes;
+    var summaryEl = $("#mining-summary");
+    var wrap = $("#mining-ranking-wrap");
+    if (types.length !== 3) {
+      summaryEl.innerHTML = "";
+      wrap.innerHTML = '<div class="empty-box">选满 3 个洞窟属性后显示 127 个属性组合排行。</div>';
+      return;
+    }
+
+    var rows = rankCombosForCave(COMBOS, types, M.filters, M.sortKey, M.sortDir);
+    summaryEl.innerHTML = '<div class="summary-line">' +
+      '<span class="mode-badge">下矿 · ' + esc(caveLabel(types)) + "</span>" +
+      '<span class="summary-count">显示 <b>' + rows.length + "</b> / " + COMBOS.length + " 个实际存在的属性组合</span>" +
+      '<span class="summary-desc">进攻均倍率 = 对 3 种洞窟属性的最高本系倍率平均；下矿评分 = 进攻均倍率 × 防守收益（进攻均倍率 0× 时为 0）</span></div>' +
+      (M.filters.include.length > 2 ? '<p class="hint">提示：属性组合最多 2 个属性，选择 3 个及以上「属性包含」不会有结果。</p>' : "");
+
+    if (!rows.length) {
+      wrap.innerHTML = '<div class="empty-box">没有符合当前筛选条件的属性组合。' +
+        '<button type="button" class="ghost-btn" data-mreset-inline>重置筛选</button></div>';
+      return;
+    }
+
+    if (M.expandedCombo && !rows.some(function (r) { return r.combo.key === M.expandedCombo; })) {
+      M.expandedCombo = null;
+    }
+
+    var maxScore = 0;
+    rows.forEach(function (r) { if (r.score > maxScore) maxScore = r.score; });
+
+    function rth(key, label) {
+      var active = M.sortKey === key;
+      var arrow = active ? (M.sortDir === "desc" ? " ↓" : " ↑") : "";
+      var aria = active ? (M.sortDir === "desc" ? "descending" : "ascending") : "none";
+      return '<th aria-sort="' + aria + '"><button type="button" class="sort-btn' + (active ? " active" : "") +
+        '" data-msort="' + key + '">' + label + arrow + "</button></th>";
+    }
+
+    var html = '<div class="table-wrap"><table class="picks ranking-table mining-table">' +
+      '<colgroup><col class="col-combo"><col class="col-offense"><col class="col-min"><col class="col-incoming"><col class="col-score"></colgroup>' +
+      "<thead><tr><th>属性组合</th>" + rth("avgOffense", "进攻均倍率") + rth("minOffense", "最低倍率") +
+      rth("incoming", "承伤倍率") + rth("score", "下矿评分") + "</tr></thead><tbody>";
+
+    html += rows.map(function (row) {
+      var combo = row.combo;
+      var isBest = row.score > 0 && row.score === maxScore;
+      var expandedNow = M.expandedCombo === combo.key;
+      var chips = combo.types.map(function (t) { return typeChip(t); }).join("");
+      var comboBtn = '<button type="button" class="combo-toggle" data-mcombo="' + esc(combo.key) +
+        '" aria-expanded="' + (expandedNow ? "true" : "false") + '">' +
+        '<span class="combo-chips">' + chips + "</span>" +
+        (isBest ? ' <span class="rec-pill">最高分</span>' : "") +
+        '<span class="caret" aria-hidden="true">' + (expandedNow ? "▾" : "▸") + "</span></button>";
+
+      var atkHtml = '<div class="mult-val ' + caveOffenseTone(row.avgOffense) + '">×' + fmtMult(row.avgOffense) + "</div>" +
+        '<div class="mult-sub">' + perCaveText(row) + "</div>" +
+        '<div class="mult-sub">本系均 ×' + fmtMult(row.stabAvgOffense) + "</div>";
+      var minHtml = '<div class="mult-val ' + attackTone(row.minOffense) + '">×' + fmtMult(row.minOffense) + "</div>" +
+        '<div class="mult-sub">最差：' + row.minTypes.map(function (t) { return esc(NAMES[t]); }).join("、") + "</div>";
+      var incHtml = row.incoming === 0
+        ? '<div class="mult-val tone-great">免疫</div><div class="mult-sub">洞窟属性全部 ×0</div>'
+        : '<div class="mult-val ' + incomingTone(row.incoming) + '">×' + fmtMult(row.incoming) + "</div>" +
+          '<div class="mult-sub">' + row.incomingTypes.map(function (t) { return esc(NAMES[t]); }).join("、") +
+          "（洞窟属性）</div>";
+
+      var tr = '<tr class="combo-row' + (expandedNow ? " expanded" : "") + (isBest ? " top-row" : "") + '">' +
+        "<td>" + comboBtn + "</td>" +
+        "<td>" + atkHtml + "</td>" +
+        "<td>" + minHtml + "</td>" +
+        "<td>" + incHtml + "</td>" +
+        '<td class="score' + (isBest ? " score-top" : "") + '">' + fmtScore(row.score) + "</td>" +
+        "</tr>";
+      if (expandedNow) {
+        tr += '<tr class="drawer-row"><td colspan="5">' + speciesDrawerHtml(combo, M) + "</td></tr>";
+      }
+      return tr;
+    }).join("");
+
+    html += "</tbody></table></div>";
+    wrap.innerHTML = html;
+  }
+
+  function renderMining() {
+    syncMiningControls();
+    renderMiningSelection();
+    renderMiningReport();
+    renderMiningRanking();
+  }
+
+  function buildCavePicker() {
+    var picker = $("#cave-picker");
+    CAVES.forEach(function (cave) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cave-btn";
+      btn.dataset.cave = cave.key;
+      btn.setAttribute("aria-pressed", "false");
+      btn.innerHTML = '<span class="cave-name">' + esc(cave.name) + "</span>" +
+        '<span class="cave-types">' + cave.types.map(function (t) { return typeChip(t); }).join("") + "</span>";
+      btn.addEventListener("click", function () {
+        state.mining.caveTypes = cave.types.slice();
+        syncMiningCave();
+        state.mining.expandedCombo = null;
+        renderMining();
+      });
+      picker.appendChild(btn);
+    });
+  }
+
+  function toggleMiningType(type) {
+    var types = state.mining.caveTypes;
+    var idx = types.indexOf(type);
+    if (idx !== -1) {
+      types.splice(idx, 1);
+    } else if (types.length < 3) {
+      types.push(type);
+    } else {
+      state.mining.caveTypes = [types[1], types[2], type];
+    }
+    syncMiningCave();
+    state.mining.expandedCombo = null;
+    renderMining();
+  }
+
+  function buildMiningTypePicker() {
+    var picker = $("#mining-type-picker");
+    TYPES.forEach(function (t) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "type-pick";
+      btn.dataset.type = t;
+      btn.style.setProperty("--tc", TYPE_COLORS[t]);
+      btn.style.color = textColor(TYPE_COLORS[t]);
+      btn.textContent = NAMES[t];
+      btn.setAttribute("aria-pressed", "false");
+      btn.addEventListener("click", function () { toggleMiningType(t); });
+      picker.appendChild(btn);
+    });
+  }
+
+  function buildMiningFilterPickers() {
+    ["include", "exclude"].forEach(function (kind) {
+      var container = kind === "include" ? $("#mining-include-picker") : $("#mining-exclude-picker");
+      TYPES.forEach(function (t) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "type-chip chip-pick";
+        btn.dataset.mpick = kind;
+        btn.dataset.type = t;
+        btn.style.setProperty("--tc", TYPE_COLORS[t]);
+        btn.style.color = textColor(TYPE_COLORS[t]);
+        btn.textContent = NAMES[t];
+        btn.setAttribute("aria-pressed", "false");
+        btn.addEventListener("click", function () {
+          var arr = state.mining.filters[kind];
+          var idx = arr.indexOf(t);
+          if (idx >= 0) arr.splice(idx, 1);
+          else arr.push(t);
+          renderMining();
+        });
+        container.appendChild(btn);
+      });
+    });
+
+    var tierBox = $("#mining-tier-picker");
+    TIERS_PRESENT.forEach(function (tier) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tier-pill tier-" + tier;
+      btn.dataset.mtier = tier;
+      btn.textContent = TIER_LABELS[tier];
+      btn.setAttribute("aria-pressed", "true");
+      btn.addEventListener("click", function () {
+        var arr = state.mining.filters.tiers;
+        var idx = arr.indexOf(tier);
+        if (idx >= 0) arr.splice(idx, 1);
+        else arr.push(tier);
+        renderMining();
+      });
+      tierBox.appendChild(btn);
+    });
+  }
+
+  function resetMiningFilters() {
+    var f = state.mining.filters;
+    f.size = "all";
+    f.include = [];
+    f.exclude = [];
+    f.minAvgOffense = "";
+    f.minOffense = "";
+    f.maxIncoming = "";
+    f.tiers = TIERS_PRESENT.slice();
+    renderMining();
+  }
+
+  function drillMining(type) {
+    if (!type) return;
+    var M = state.mining;
+    M.filters.include = [type];
+    M.filters.exclude = [];
+    M.filters.size = "all";
+    M.filters.minAvgOffense = "";
+    M.filters.minOffense = "";
+    M.filters.maxIncoming = "";
+    M.sortKey = "score";
+    M.sortDir = "desc";
+    M.expandedCombo = null;
+    renderMining();
+    var box = $("#mining-filters");
+    if (box && typeof box.scrollIntoView === "function") {
+      try { box.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    }
+  }
+
+  function drillMiningCombo(comboKey) {
+    if (!comboKey) return;
+    var combo = COMBOS.find(function (c) { return c.key === comboKey; });
+    if (!combo) return;
+    var M = state.mining;
+    M.filters.include = combo.types.slice();
+    M.filters.exclude = [];
+    M.filters.size = "all";
+    M.filters.minAvgOffense = "";
+    M.filters.minOffense = "";
+    M.filters.maxIncoming = "";
+    M.sortKey = "score";
+    M.sortDir = "desc";
+    M.expandedCombo = null;
+    renderMining();
+    var box = $("#mining-filters");
+    if (box && typeof box.scrollIntoView === "function") {
+      try { box.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    }
+  }
+
+  function bindMiningControls() {
+    var panel = $("#panel-mining");
+    panel.addEventListener("click", function (e) {
+      var el = e.target.closest("[data-combo-drill]");
+      if (el) { drillMiningCombo(el.dataset.comboDrill); return; }
+      el = e.target.closest("[data-drill]");
+      if (el) { drillMining(el.dataset.drill); return; }
+      el = e.target.closest("[data-mining-clear]");
+      if (el) {
+        state.mining.caveTypes = [];
+        state.mining.caveKey = null;
+        state.mining.expandedCombo = null;
+        renderMining();
+        return;
+      }
+      el = e.target.closest("[data-mining-sort]");
+      if (el) {
+        var hkey = el.dataset.miningSort;
+        var HM = state.mining;
+        if (HM.helperSortKey === hkey) {
+          HM.helperSortDir = HM.helperSortDir === "desc" ? "asc" : "desc";
+        } else {
+          HM.helperSortKey = hkey;
+          HM.helperSortDir = hkey === "incoming" ? "asc" : "desc";
+        }
+        renderMiningReport();
+        return;
+      }
+      el = e.target.closest("[data-msize]");
+      if (el) {
+        state.mining.filters.size = el.dataset.msize;
+        renderMining();
+        return;
+      }
+      el = e.target.closest("[data-mreset-inline]");
+      if (el) { resetMiningFilters(); return; }
+      el = e.target.closest("[data-msort]");
+      if (el) {
+        var skey = el.dataset.msort;
+        var SM = state.mining;
+        if (SM.sortKey === skey) {
+          SM.sortDir = SM.sortDir === "desc" ? "asc" : "desc";
+        } else {
+          SM.sortKey = skey;
+          SM.sortDir = skey === "incoming" ? "asc" : "desc";
+        }
+        renderMining();
+        return;
+      }
+      el = e.target.closest("[data-ssort]");
+      if (el) {
+        var sskey = el.dataset.ssort;
+        var SS = state.mining;
+        if (SS.speciesSortKey === sskey) {
+          SS.speciesSortDir = SS.speciesSortDir === "desc" ? "asc" : "desc";
+        } else {
+          SS.speciesSortKey = sskey;
+          SS.speciesSortDir = "desc";
+        }
+        renderMining();
+        return;
+      }
+      el = e.target.closest("[data-mcombo]");
+      if (el) {
+        var comboKey = el.dataset.mcombo;
+        var CM = state.mining;
+        CM.expandedCombo = CM.expandedCombo === comboKey ? null : comboKey;
+        renderMining();
+      }
+    });
+
+    panel.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.id === "mining-filter-min-avg") {
+        state.mining.filters.minAvgOffense = t.value;
+        renderMining();
+      } else if (t.id === "mining-filter-min-offense") {
+        state.mining.filters.minOffense = t.value;
+        renderMining();
+      } else if (t.id === "mining-filter-max-incoming") {
+        state.mining.filters.maxIncoming = t.value;
+        renderMining();
+      }
+    });
+
+    $("#mining-reset-filters").addEventListener("click", resetMiningFilters);
+  }
+
   // ---------- 标签与穿透 ----------
 
   function switchTab(tab) {
-    if (tab !== "helper" && tab !== "ranking") return;
+    if (tab !== "helper" && tab !== "ranking" && tab !== "mining") return;
     state.activeTab = tab;
     forEachNode(".tab-btn", function (btn) {
       var on = btn.dataset.tab === tab;
@@ -915,7 +1557,9 @@
     });
     $("#panel-helper").hidden = tab !== "helper";
     $("#panel-ranking").hidden = tab !== "ranking";
+    $("#panel-mining").hidden = tab !== "mining";
     if (tab === "ranking") renderRanking();
+    if (tab === "mining") renderMining();
     if (typeof window.scrollTo === "function") {
       try { window.scrollTo({ top: 0, behavior: "auto" }); } catch (e) { window.scrollTo(0, 0); }
     }
@@ -1054,6 +1698,10 @@
     buildTypePicker();
     buildFilterPickers();
     bindRankingControls();
+    buildCavePicker();
+    buildMiningTypePicker();
+    buildMiningFilterPickers();
+    bindMiningControls();
 
     setupSearch($("#enemy-search"), $("#enemy-results"), function (mon) {
       state.enemyTypes = mon.types.slice();
@@ -1072,6 +1720,7 @@
     });
 
     renderEnemy();
+    renderMining();
   }
 
   if (document.readyState === "loading") {
